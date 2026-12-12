@@ -54,8 +54,19 @@ body::before{
   z-index:-1;
   pointer-events:none;
   background:
+    radial-gradient(ellipse at 8% 18%,rgba(255,35,55,.20),transparent 28%),
+    radial-gradient(ellipse at 92% 22%,rgba(35,115,255,.19),transparent 29%),
+    radial-gradient(ellipse at 12% 82%,rgba(255,210,35,.17),transparent 30%),
+    radial-gradient(ellipse at 88% 82%,rgba(35,220,105,.18),transparent 29%),
     radial-gradient(circle at 20% 15%,rgba(244,197,66,.09),transparent 25%),
     radial-gradient(circle at 85% 70%,rgba(244,197,66,.06),transparent 28%);
+  animation:vfBackgroundLights 5.2s steps(1,end) infinite;
+}
+@keyframes vfBackgroundLights{
+  0%,24%{filter:hue-rotate(0deg) brightness(1);opacity:.72}
+  25%,49%{filter:hue-rotate(28deg) brightness(1.22);opacity:1}
+  50%,74%{filter:hue-rotate(-22deg) brightness(1.12);opacity:.78}
+  75%,100%{filter:hue-rotate(65deg) brightness(1.25);opacity:1}
 }
 
 button,input,select,textarea{
@@ -1628,7 +1639,28 @@ body::after{
 }
 
 @media(prefers-reduced-motion:reduce){
-  body::after,.header::before,.vf-christmas-strip .star{animation:none!important}
+  body::after,.header::before,.vf-christmas-strip .star,body::before,.santa-hug{animation:none!important}
+}
+
+/* Luzes coloridas de Natal no fundo */
+.logo-area{position:relative}
+.santa-hug{
+  display:inline-block;
+  flex:0 0 auto;
+  margin-left:-7px;
+  font-size:29px;
+  line-height:1;
+  transform:rotate(-12deg) translateY(-5px);
+  transform-origin:bottom center;
+  filter:drop-shadow(0 0 8px rgba(255,255,255,.45));
+  animation:santaHug 2.8s ease-in-out infinite;
+}
+@keyframes santaHug{
+  0%,100%{transform:rotate(-12deg) translateY(-5px) scale(1)}
+  50%{transform:rotate(5deg) translateY(-8px) scale(1.08)}
+}
+@media(max-width:620px){
+  .santa-hug{font-size:23px;margin-left:-8px}
 }
 
 </style>
@@ -1652,6 +1684,7 @@ body::after{
       <div class="logo-text">
         VF <span>FILHOS</span> LANCHES
       </div>
+      <span class="santa-hug" aria-hidden="true">🎅</span>
     </div>
 
     <div class="header-actions">
