@@ -3154,6 +3154,37 @@ function renderDeliveryStatus(message,type=""){
   deliveryStatus.textContent = message;
 }
 
+function normalizeDeliveryText(value){
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g,"")
+    .toLowerCase();
+}
+
+function getLocalDeliveryZone(address){
+  const text = normalizeDeliveryText(address);
+  const has = (...terms) => terms.some(term => text.includes(normalizeDeliveryText(term)));
+
+  // O Centro de Nova Iguaçu fica fora da área automática definida pela loja.
+  if(has("centro", "california", "bairro da luz")) return {served:false, reason:"Essa região não está na área automática de entrega da VF. Consulte a loja pelo WhatsApp."};
+
+  // Taxas por bairros/regiões informados pela VF. Valores iniciais editáveis.
+  if(has("queimados")) return {served:true, fee:10, zone:"Queimados"};
+  if(has("cabucu", "cabuçu")) return {served:true, fee:8, zone:"Cabuçu"};
+  if(has("austin")) return {served:true, fee:5, zone:"Austin"};
+  if(has("comendador soares", "palhada", "cacuia", "batuta", "vila guimaraes", "vila guimarães")){
+    const zone = has("comendador soares") ? "Comendador Soares" : has("palhada") ? "Palhada" : has("cacuia") ? "Cacuia" : has("batuta") ? "Batuta" : "Vila Guimarães";
+    return {served:true, fee:4, zone};
+  }
+  if(has("marileia", "mariléia", "rodilandia", "rodilândia")) return {served:true, fee:2, zone:"Mariléia / Rodilândia"};
+
+  // Endereço em Nova Iguaçu sem bairro reconhecido: taxa intermediária,
+  // exceto o Centro, bloqueado acima.
+  if(has("nova iguacu", "novaiguaçu", "nova iguaçu")) return {served:true, fee:5, zone:"Nova Iguaçu (bairro a confirmar)"};
+
+  return {served:false, reason:"Não identificamos o bairro. Informe também o bairro e a cidade ou consulte a VF pelo WhatsApp para confirmar a entrega."};
+}
+
 async function calculateDeliveryFee(){
   const address = customerAddressInput.value.trim();
   const requestId = ++deliveryQuoteRequest;
@@ -3161,51 +3192,25 @@ async function calculateDeliveryFee(){
   deliveryQuote = null;
 
   if(!address){
-    renderDeliveryStatus("Informe o endereço completo para consultar a taxa de entrega.");
+    renderDeliveryStatus("Informe a rua, número, bairro e cidade para consultar a taxa de entrega.");
     refreshCheckoutSummary();
     return;
   }
 
-  if(!DELIVERY_QUOTE_ENDPOINT){
-    renderDeliveryStatus("Endereço recebido. A consulta automática da rota precisa ser conectada ao Supabase antes de calcular a taxa. Por enquanto, a taxa será confirmada pela loja no WhatsApp.", "error");
+  renderDeliveryStatus("Consultando a tabela de bairros e calculando a taxa...", "loading");
+  const zone = getLocalDeliveryZone(address);
+  if(requestId !== deliveryQuoteRequest) return;
+
+  if(!zone.served){
+    renderDeliveryStatus(zone.reason, "error");
     refreshCheckoutSummary();
     return;
   }
 
-  renderDeliveryStatus("Consultando a rota e calculando a taxa de entrega...", "loading");
-  try{
-    const response = await fetch(DELIVERY_QUOTE_ENDPOINT,{
-      method:"POST",
-      headers:{
-        "Content-Type":"application/json",
-        ...(SUPABASE_ANON_KEY ? {"Authorization":"Bearer " + SUPABASE_ANON_KEY,"apikey":SUPABASE_ANON_KEY} : {})
-      },
-      body:JSON.stringify({origin:STORE_ORIGIN,destination:address})
-    });
-    if(!response.ok) throw new Error("Não foi possível consultar a rota.");
-    const result = await response.json();
-    if(requestId !== deliveryQuoteRequest) return;
-
-    const fee = Number(result.fee);
-    if(!Number.isFinite(fee) || fee < 0) throw new Error("A consulta retornou uma taxa inválida.");
-
-    deliveryFee = Math.round(fee * 100) / 100;
-    deliveryQuote = {
-      distanceKm:Number.isFinite(Number(result.distanceKm)) ? Number(result.distanceKm) : null,
-      durationMinutes:Number.isFinite(Number(result.durationMinutes)) ? Number(result.durationMinutes) : null
-    };
-    let detail = "Taxa de entrega: " + money(deliveryFee);
-    if(deliveryQuote.distanceKm !== null) detail += " • " + deliveryQuote.distanceKm.toFixed(1).replace(".",",") + " km";
-    if(deliveryQuote.durationMinutes !== null) detail += " • aproximadamente " + Math.round(deliveryQuote.durationMinutes) + " min";
-    renderDeliveryStatus(detail,"success");
-    refreshCheckoutSummary();
-  }catch(error){
-    if(requestId !== deliveryQuoteRequest) return;
-    deliveryFee = null;
-    deliveryQuote = null;
-    renderDeliveryStatus("Não conseguimos calcular a rota agora. Confira o endereço ou fale com a loja pelo WhatsApp para confirmar a taxa.","error");
-    refreshCheckoutSummary();
-  }
+  deliveryFee = zone.fee;
+  deliveryQuote = {distanceKm:null, durationMinutes:null, zone:zone.zone};
+  renderDeliveryStatus("Região: " + zone.zone + " • Taxa de entrega: " + money(deliveryFee) + ". Valor calculado pela tabela de bairros da VF.", "success");
+  refreshCheckoutSummary();
 }
 
 function scheduleDeliveryQuote(){
@@ -3674,13 +3679,14 @@ document
 
       deliveryFee:deliveryFee,
       deliveryDistanceKm:deliveryQuote ? deliveryQuote.distanceKm : null,
-      deliveryDurationMinutes:deliveryQuote ? deliveryQuote.durationMinutes : null
+      deliveryDurationMinutes:deliveryQuote ? deliveryQuote.durationMinutes : null,
+      deliveryZone:deliveryQuote ? deliveryQuote.zone : null
 
     };
 
 
-    if(DELIVERY_QUOTE_ENDPOINT && !Number.isFinite(data.deliveryFee)){
-      showToast("Aguarde o cálculo da taxa de entrega antes de enviar o pedido.","error");
+    if(!Number.isFinite(data.deliveryFee)){
+      showToast("Informe um bairro atendido para calcular a taxa antes de enviar o pedido.","error");
       calculateDeliveryFee();
       return;
     }
