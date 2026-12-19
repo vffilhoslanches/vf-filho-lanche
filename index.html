@@ -3171,7 +3171,7 @@ function getLocalDeliveryZone(address){
   // Taxas por bairros/regiões informados pela VF. Valores iniciais editáveis.
   if(has("queimados")) return {served:true, fee:10, zone:"Queimados"};
   if(has("cabucu", "cabuçu")) return {served:true, fee:8, zone:"Cabuçu"};
-  if(has("austin")) return {served:true, fee:5, zone:"Austin"};
+  if(has("austin")) return {served:true, fee:4, zone:"Austin"};
   if(has("comendador soares", "palhada", "cacuia", "batuta", "vila guimaraes", "vila guimarães")){
     const zone = has("comendador soares") ? "Comendador Soares" : has("palhada") ? "Palhada" : has("cacuia") ? "Cacuia" : has("batuta") ? "Batuta" : "Vila Guimarães";
     return {served:true, fee:4, zone};
