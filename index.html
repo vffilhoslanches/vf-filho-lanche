@@ -1663,6 +1663,24 @@ body::after{
   .santa-hug{font-size:23px;margin-left:-8px}
 }
 
+
+/* ===== NOVAS FUNÇÕES VF: ENTREGA, PIX E ANIMAÇÕES ===== */
+.delivery-status{margin:8px 0 14px;padding:12px 14px;border:1px solid rgba(244,197,66,.22);border-radius:12px;background:rgba(244,197,66,.055);color:#cfcfcf;font-size:11px;line-height:1.6}
+.delivery-status strong{color:var(--gold)}
+.delivery-status.loading{border-color:rgba(244,197,66,.5)}
+.delivery-status.error{border-color:rgba(255,69,69,.45);color:#ffaaaa}
+.delivery-status.success{border-color:rgba(32,217,120,.4);color:#b9f5d3}
+.pix-key-details{margin-top:13px;padding:13px;border-radius:12px;background:#151515;border:1px solid rgba(244,197,66,.18);text-align:left;overflow-wrap:anywhere}
+.pix-key-details p{font-size:11px;color:#aaa;line-height:1.7}
+.pix-key-details strong{color:#fff}
+.pix-copy-btn{margin-top:10px;padding:10px 13px;border:1px solid var(--gold);border-radius:10px;background:rgba(244,197,66,.1);color:var(--gold);font-size:10px;font-weight:900}
+.checkout-delivery-line strong{color:var(--gold)}
+.reveal-on-scroll{opacity:0;transform:translateY(22px);transition:opacity .65s ease,transform .65s cubic-bezier(.2,.7,.2,1)}
+.reveal-on-scroll.is-visible{opacity:1;transform:translateY(0)}
+.vf-welcome{position:fixed;left:50%;top:95px;z-index:4500;width:min(440px,calc(100% - 30px));padding:15px 18px;border:1px solid rgba(244,197,66,.42);border-radius:16px;background:rgba(10,10,10,.96);box-shadow:0 15px 45px rgba(0,0,0,.5);color:#fff;text-align:center;font-size:12px;font-weight:800;line-height:1.6;opacity:0;pointer-events:none;transform:translate(-50%,-12px);transition:.35s}
+.vf-welcome.show{opacity:1;transform:translate(-50%,0)}
+@media(prefers-reduced-motion:reduce){.reveal-on-scroll{opacity:1;transform:none;transition:none}}
+
 </style>
 </head>
 
@@ -2029,6 +2047,12 @@ body::after{
             >
           </div>
 
+          <div class="form-group full">
+            <div class="delivery-status" id="deliveryStatus" aria-live="polite">
+              Informe o endereço completo para consultar a taxa de entrega.
+            </div>
+          </div>
+
           <div class="form-group">
             <label class="form-label">Complemento</label>
             <input
@@ -2058,7 +2082,6 @@ body::after{
               <option value="">Selecione</option>
               <option value="PIX">PIX</option>
               <option value="Dinheiro">Dinheiro</option>
-              <option value="Cartão">Cartão</option>
             </select>
           </div>
 
@@ -2109,6 +2132,11 @@ body::after{
             Escaneie o QR Code acima pelo aplicativo do seu banco
             para realizar o pagamento.
           </div>
+          <div class="pix-key-details">
+            <p><strong>Recebedor:</strong> <span id="pixReceiverText"></span></p>
+            <p><strong>Chave Pix:</strong> <span id="pixKeyText"></span></p>
+            <button type="button" class="pix-copy-btn" id="copyPixKey">COPIAR CHAVE PIX</button>
+          </div>
 
         </div>
 
@@ -2157,6 +2185,7 @@ body::after{
 <!-- TOAST -->
 
 <div class="toast" id="toast"></div>
+<div class="vf-welcome" id="vfWelcome" role="status">🎄 Feliz Natal! Seja bem-vindo à VF Filhos Lanches! 🎄</div>
 
 
 <!-- QR CODE -->
@@ -2173,6 +2202,17 @@ const WHATSAPP = "5521983950843";
 const PIX_KEY = "12637070765";
 const PIX_RECEIVER = "VANESSA NOGUEIRA DA SILVA";
 const PIX_CITY = "NOVA IGUACU";
+
+/*
+  ENTREGA AUTOMÁTICA:
+  Configure a URL da Edge Function segura do Supabase e a chave anon pública.
+  A função recebe { origin, destination } e retorna:
+  { fee: 2.00, distanceKm: 1.4, durationMinutes: 5 }.
+  Nunca coloque uma chave service_role ou chave secreta neste arquivo.
+*/
+const DELIVERY_QUOTE_ENDPOINT = "";
+const SUPABASE_ANON_KEY = "";
+const STORE_ORIGIN = "Estrada Luiz Mário da Rocha Lima, 1459, Nova Iguaçu, RJ, Brasil";
 
 const OPEN_HOUR = 10;
 const CLOSE_HOUR = 24;
@@ -2482,6 +2522,10 @@ let cart = JSON.parse(localStorage.getItem("vf_cart") || "[]");
 let selectedCategory = "all";
 
 let lastStoreState = null;
+let deliveryFee = null;
+let deliveryQuote = null;
+let deliveryQuoteRequest = 0;
+let deliveryQuoteTimer = null;
 
 
 /* ==========================================================
@@ -2512,6 +2556,8 @@ const pixBox = document.getElementById("pixBox");
 const pixQr = document.getElementById("pixQr");
 
 const changeGroup = document.getElementById("changeGroup");
+const customerAddressInput = document.getElementById("customerAddress");
+const deliveryStatus = document.getElementById("deliveryStatus");
 
 
 /* ==========================================================
@@ -2742,8 +2788,8 @@ function playConfirmationSound(){
 
   const now = audioContext.currentTime;
 
-  [523,659,784,1046].forEach((f,i)=>{
-    tone(f,now + i*.16,.5,.055);
+  [784,1046].forEach((f,i)=>{
+    tone(f,now + i*.19,.24,.055);
   });
 
 }
@@ -3098,6 +3144,99 @@ function getCartTotal(){
 
 }
 
+function getCheckoutTotal(){
+  return getCartTotal() + (Number.isFinite(deliveryFee) ? deliveryFee : 0);
+}
+
+function renderDeliveryStatus(message,type=""){
+  if(!deliveryStatus) return;
+  deliveryStatus.className = "delivery-status" + (type ? " " + type : "");
+  deliveryStatus.textContent = message;
+}
+
+async function calculateDeliveryFee(){
+  const address = customerAddressInput.value.trim();
+  const requestId = ++deliveryQuoteRequest;
+  deliveryFee = null;
+  deliveryQuote = null;
+
+  if(!address){
+    renderDeliveryStatus("Informe o endereço completo para consultar a taxa de entrega.");
+    refreshCheckoutSummary();
+    return;
+  }
+
+  if(!DELIVERY_QUOTE_ENDPOINT){
+    renderDeliveryStatus("Endereço recebido. A consulta automática da rota precisa ser conectada ao Supabase antes de calcular a taxa. Por enquanto, a taxa será confirmada pela loja no WhatsApp.", "error");
+    refreshCheckoutSummary();
+    return;
+  }
+
+  renderDeliveryStatus("Consultando a rota e calculando a taxa de entrega...", "loading");
+  try{
+    const response = await fetch(DELIVERY_QUOTE_ENDPOINT,{
+      method:"POST",
+      headers:{
+        "Content-Type":"application/json",
+        ...(SUPABASE_ANON_KEY ? {"Authorization":"Bearer " + SUPABASE_ANON_KEY,"apikey":SUPABASE_ANON_KEY} : {})
+      },
+      body:JSON.stringify({origin:STORE_ORIGIN,destination:address})
+    });
+    if(!response.ok) throw new Error("Não foi possível consultar a rota.");
+    const result = await response.json();
+    if(requestId !== deliveryQuoteRequest) return;
+
+    const fee = Number(result.fee);
+    if(!Number.isFinite(fee) || fee < 0) throw new Error("A consulta retornou uma taxa inválida.");
+
+    deliveryFee = Math.round(fee * 100) / 100;
+    deliveryQuote = {
+      distanceKm:Number.isFinite(Number(result.distanceKm)) ? Number(result.distanceKm) : null,
+      durationMinutes:Number.isFinite(Number(result.durationMinutes)) ? Number(result.durationMinutes) : null
+    };
+    let detail = "Taxa de entrega: " + money(deliveryFee);
+    if(deliveryQuote.distanceKm !== null) detail += " • " + deliveryQuote.distanceKm.toFixed(1).replace(".",",") + " km";
+    if(deliveryQuote.durationMinutes !== null) detail += " • aproximadamente " + Math.round(deliveryQuote.durationMinutes) + " min";
+    renderDeliveryStatus(detail,"success");
+    refreshCheckoutSummary();
+  }catch(error){
+    if(requestId !== deliveryQuoteRequest) return;
+    deliveryFee = null;
+    deliveryQuote = null;
+    renderDeliveryStatus("Não conseguimos calcular a rota agora. Confira o endereço ou fale com a loja pelo WhatsApp para confirmar a taxa.","error");
+    refreshCheckoutSummary();
+  }
+}
+
+function scheduleDeliveryQuote(){
+  clearTimeout(deliveryQuoteTimer);
+  deliveryFee = null;
+  deliveryQuote = null;
+  renderDeliveryStatus("Endereço alterado. Vamos consultar novamente a rota...");
+  refreshCheckoutSummary();
+  deliveryQuoteTimer = setTimeout(calculateDeliveryFee,650);
+}
+
+function refreshCheckoutSummary(){
+  const summary = document.getElementById("checkoutSummary");
+  if(!summary) return;
+  const deliveryText = Number.isFinite(deliveryFee) ? money(deliveryFee) : "A confirmar";
+  const totalText = Number.isFinite(deliveryFee) ? money(getCheckoutTotal()) : money(getCartTotal()) + " + entrega";
+  summary.innerHTML = getCartItems().map(item=>`
+    <div class="checkout-line">
+      <span>${item.quantity}x ${escapeHTML(item.name)}</span>
+      <strong>${money(item.subtotal)}</strong>
+    </div>
+  `).join("") + `
+    <div class="checkout-line checkout-delivery-line">
+      <span>Taxa de entrega</span><strong>${deliveryText}</strong>
+    </div>
+    <div class="checkout-line total">
+      <span>Total</span><strong>${totalText}</strong>
+    </div>
+  `;
+}
+
 
 function getCartCount(){
 
@@ -3345,38 +3484,10 @@ function openCheckout(){
 
   const items = getCartItems();
 
-  document.getElementById("checkoutSummary").innerHTML =
-    items.map(item=>`
-
-      <div class="checkout-line">
-
-        <span>
-          ${item.quantity}x ${escapeHTML(item.name)}
-        </span>
-
-        <strong>
-          ${money(item.subtotal)}
-        </strong>
-
-      </div>
-
-    `).join("") +
-
-    `
-
-      <div class="checkout-line total">
-
-        <span>
-          Total
-        </span>
-
-        <strong>
-          ${money(getCartTotal())}
-        </strong>
-
-      </div>
-
-    `;
+  deliveryFee = null;
+  deliveryQuote = null;
+  renderDeliveryStatus("Informe o endereço completo para consultar a taxa de entrega.");
+  refreshCheckoutSummary();
 
   checkoutModal.classList.add("active");
 
@@ -3398,6 +3509,8 @@ function updatePaymentFields(){
   if(method === "PIX"){
 
     pixBox.classList.remove("hidden");
+    document.getElementById("pixReceiverText").textContent = PIX_RECEIVER;
+    document.getElementById("pixKeyText").textContent = PIX_KEY;
 
     generatePixQR();
 
@@ -3442,6 +3555,13 @@ function buildWhatsAppMessage(data){
 
   message += "📍 *ENDEREÇO DE ENTREGA*\n";
   message += `Endereço: ${data.address}\n`;
+  if(Number.isFinite(data.deliveryFee)){
+    message += `Taxa de entrega: ${money(data.deliveryFee)}\n`;
+    if(data.deliveryDistanceKm !== null) message += `Distância estimada: ${data.deliveryDistanceKm} km\n`;
+    if(data.deliveryDurationMinutes !== null) message += `Tempo estimado: ${data.deliveryDurationMinutes} min\n`;
+  }else{
+    message += "Taxa de entrega: confirmar com a loja\n";
+  }
 
   if(data.complement){
     message += `Complemento: ${data.complement}\n`;
@@ -3488,7 +3608,9 @@ function buildWhatsAppMessage(data){
   }
 
   message += "\n━━━━━━━━━━━━━━━━━━━━\n";
-  message += `💵 *TOTAL: ${money(getCartTotal())}*\n`;
+  message += `💵 *TOTAL DOS PRODUTOS: ${money(getCartTotal())}*\n`;
+  message += `🚚 *ENTREGA: ${Number.isFinite(data.deliveryFee) ? money(data.deliveryFee) : "A confirmar"}*\n`;
+  if(Number.isFinite(data.deliveryFee)) message += `💰 *TOTAL GERAL: ${money(getCheckoutTotal())}*\n`;
   message += "━━━━━━━━━━━━━━━━━━━━\n";
   message += "Obrigado por pedir na VF Filhos Lanches! 🍔";
 
@@ -3548,10 +3670,20 @@ document
 
       notes:
         document.getElementById("customerNotes")
-          .value.trim()
+          .value.trim(),
+
+      deliveryFee:deliveryFee,
+      deliveryDistanceKm:deliveryQuote ? deliveryQuote.distanceKm : null,
+      deliveryDurationMinutes:deliveryQuote ? deliveryQuote.durationMinutes : null
 
     };
 
+
+    if(DELIVERY_QUOTE_ENDPOINT && !Number.isFinite(data.deliveryFee)){
+      showToast("Aguarde o cálculo da taxa de entrega antes de enviar o pedido.","error");
+      calculateDeliveryFee();
+      return;
+    }
 
     if(!data.name ||
        !data.phone ||
@@ -3580,7 +3712,8 @@ document
 
       items:getCartItems(),
 
-      total:getCartTotal()
+      deliveryFee:data.deliveryFee,
+      total:Number.isFinite(data.deliveryFee) ? getCheckoutTotal() : getCartTotal()
 
     };
 
@@ -3622,9 +3755,11 @@ document
     document.getElementById("checkoutForm").reset();
 
     pixBox.classList.add("hidden");
+    deliveryFee = null;
+    deliveryQuote = null;
 
     showToast(
-      "Pedido confirmado! Abrindo o WhatsApp...",
+      "Pim-pim! Seu pedido foi enviado! Abrindo o WhatsApp...",
       "success"
     );
 
@@ -3904,6 +4039,80 @@ document
 
   });
 
+
+/* ==========================================================
+   BOAS-VINDAS, EFEITOS DE ROLAGEM E ENTREGA
+========================================================== */
+
+let vfWelcomeSpoken = false;
+
+function showChristmasWelcome(){
+  const welcome = document.getElementById("vfWelcome");
+  if(!welcome) return;
+  welcome.classList.add("show");
+  setTimeout(()=>welcome.classList.remove("show"),5200);
+}
+
+function speakChristmasWelcome(){
+  if(vfWelcomeSpoken) return;
+  vfWelcomeSpoken = true;
+  if(!("speechSynthesis" in window)) return;
+  try{
+    window.speechSynthesis.cancel();
+    const speech = new SpeechSynthesisUtterance("Feliz Natal! Seja bem-vindo à VF Filhos Lanches!");
+    speech.lang = "pt-BR";
+    speech.rate = 0.92;
+    speech.pitch = 1;
+    speech.volume = 1;
+    const voices = window.speechSynthesis.getVoices();
+    const portugueseVoice = voices.find(voice=>voice.lang && voice.lang.toLowerCase().startsWith("pt-br"))
+      || voices.find(voice=>voice.lang && voice.lang.toLowerCase().startsWith("pt"));
+    if(portugueseVoice) speech.voice = portugueseVoice;
+    window.speechSynthesis.speak(speech);
+  }catch(error){}
+}
+
+showChristmasWelcome();
+document.addEventListener("pointerdown",speakChristmasWelcome,{once:true});
+document.addEventListener("keydown",speakChristmasWelcome,{once:true});
+
+if("IntersectionObserver" in window){
+  const revealObserver = new IntersectionObserver(entries=>{
+    entries.forEach(entry=>{
+      if(entry.isIntersecting){
+        entry.target.classList.add("is-visible");
+        revealObserver.unobserve(entry.target);
+      }
+    });
+  },{threshold:.12});
+
+  const observeRevealElements = ()=>{
+    document.querySelectorAll(".category-section,.product-card,.featured-card,.store-status,.search-box")
+      .forEach(element=>{
+        if(!element.classList.contains("reveal-on-scroll")){
+          element.classList.add("reveal-on-scroll");
+          revealObserver.observe(element);
+        }
+      });
+  };
+
+  const revealMutationObserver = new MutationObserver(observeRevealElements);
+  revealMutationObserver.observe(document.getElementById("productsContainer"),{childList:true,subtree:true});
+  observeRevealElements();
+}
+
+customerAddressInput.addEventListener("blur",calculateDeliveryFee);
+customerAddressInput.addEventListener("change",calculateDeliveryFee);
+customerAddressInput.addEventListener("input",scheduleDeliveryQuote);
+
+document.getElementById("copyPixKey").addEventListener("click",async()=>{
+  try{
+    await navigator.clipboard.writeText(PIX_KEY);
+    showToast("Chave Pix copiada com sucesso!","success");
+  }catch(error){
+    showToast("Não foi possível copiar automaticamente. Selecione a chave Pix.","error");
+  }
+});
 
 /* ==========================================================
    INICIALIZAÇÃO
